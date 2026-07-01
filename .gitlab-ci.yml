@@ -1,0 +1,37 @@
+# GitLab Pages deployment for Ticket Rush (static Vite build).
+#
+# GitLab Pages publishes the artifact directory named `public` from a job
+# named `pages`. We build with Vite (output: dist/) and copy it into public/.
+
+image: node:22-alpine
+
+stages:
+  - build
+  - deploy
+
+# Verify the build (and types) on every branch / merge request.
+build:
+  stage: build
+  script:
+    - npm ci
+    - npm run build
+  artifacts:
+    paths:
+      - dist
+    expire_in: 1 week
+  rules:
+    - if: '$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH'
+
+# Deploy to GitLab Pages from the default branch only.
+pages:
+  stage: deploy
+  script:
+    - npm ci
+    - npm run build
+    - rm -rf public
+    - cp -r dist public
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

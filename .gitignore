@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+public-pages/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Env files (no secrets belong in this repo, but just in case)
+.env
+.env.*
+!.env.example
+
+# TypeScript cache
+*.tsbuildinfo
