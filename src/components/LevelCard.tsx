@@ -1,5 +1,6 @@
 import type { LevelDefinition, MedalId } from '../game/types';
 import { getLevelMeta } from '../data/levelMeta';
+import { MEDAL_META, MEDAL_ORDER, MEDALS_PER_LEVEL } from '../game/medals';
 import { Icon, type IconName } from './Icon';
 
 interface LevelCardProps {
@@ -95,13 +96,39 @@ export function LevelCard({
             ) : (
               <div className="venue-play-cue">{cue}</div>
             )}
-            {medals.length > 0 && (
-              <div className="venue-card-medals" aria-label={`${medals.length} medals`}>
-                {medals.map((m) => (
-                  <span key={m} className="venue-card-medal-dot" title={m}>
-                    <Icon name={MEDAL_ICON[m]} size={8} />
-                  </span>
-                ))}
+            {/*
+              Venue Mastery. Medals used to be anonymous dots with a raw id in
+              the tooltip, which read as decoration. Showing the count out of
+              four — and the slots still empty — makes it clear there is
+              something left to earn at a venue you have already 3-starred, and
+              those medals now feed Operator Rank.
+            */}
+            {cleared && (
+              <div
+                className="venue-card-mastery"
+                aria-label={`Mastery ${medals.length} of ${MEDALS_PER_LEVEL} medals`}
+              >
+                <span className="venue-card-mastery-label">
+                  Mastery <span className="numeral">{medals.length}</span>/
+                  <span className="numeral">{MEDALS_PER_LEVEL}</span>
+                </span>
+                <span className="venue-card-medals" aria-hidden="true">
+                  {MEDAL_ORDER.map((m) => (
+                    <span
+                      key={m}
+                      className={`venue-card-medal-dot ${
+                        medals.includes(m) ? 'venue-card-medal-dot-earned' : ''
+                      }`}
+                      title={
+                        medals.includes(m)
+                          ? MEDAL_META[m].label
+                          : `${MEDAL_META[m].label} — ${MEDAL_META[m].hint}`
+                      }
+                    >
+                      <Icon name={MEDAL_ICON[m]} size={8} />
+                    </span>
+                  ))}
+                </span>
               </div>
             )}
           </>

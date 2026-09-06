@@ -16,7 +16,13 @@ const URGENCY: Record<Urgency, { label: string; icon: IconName; cls: string }> =
   stressed: { label: 'In a hurry', icon: 'face-stressed', cls: 'urgency-stressed' },
 };
 
-/** Map ticket-issue type to a themed pill class so the eye can group at a glance. */
+/**
+ * Map a ticket-issue type to a themed pill class so the eye can group at a
+ * glance. This is fed the APPARENT type (see `apparentIssueType`), not the
+ * resolving one — the pill describes how the ticket looks, and on fakeout and
+ * complex fans that is deliberately not the answer. No routing decision is made
+ * here; the engine still judges `correctAction` alone.
+ */
 function pillVariant(issue: TicketIssueType): string {
   switch (issue) {
     case 'valid':
@@ -62,7 +68,9 @@ export function FanCard({ fan, timeFraction, feedback }: FanCardProps): React.JS
 
       <div className="fan-card-ribbon">
         <span className="fan-card-eyebrow">Check-in</span>
-        <span className={`fan-card-ticket-pill ${pillVariant(fan.issueType)}`}>
+        <span
+          className={`fan-card-ticket-pill ${pillVariant(fan.apparentIssueType ?? fan.issueType)}`}
+        >
           {fan.ticketType}
         </span>
       </div>
@@ -74,6 +82,7 @@ export function FanCard({ fan, timeFraction, feedback }: FanCardProps): React.JS
         aria-valuenow={Math.round(timeFraction * 100)}
         aria-valuemin={0}
         aria-valuemax={100}
+        data-tour="timer"
       >
         <div className="fan-timer-fill" style={{ width: `${timeFraction * 100}%` }} />
       </div>

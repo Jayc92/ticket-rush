@@ -1,5 +1,19 @@
 import type { GameState, LevelDefinition, LevelRecord, MedalId } from './types';
 
+/** Every medal, in display order. */
+export const MEDAL_ORDER: MedalId[] = [
+  'perfect-entry',
+  'calm-gate',
+  'hot-streak',
+  'fast-hands',
+];
+
+/**
+ * Medals available at each venue. Surfaced as "Mastery n/4" so the player can
+ * see there is something left to collect at a level they already 3-starred.
+ */
+export const MEDALS_PER_LEVEL = MEDAL_ORDER.length;
+
 /** Combo threshold that earns Hot Streak. */
 export const HOT_STREAK_THRESHOLD = 10;
 

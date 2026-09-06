@@ -115,18 +115,27 @@
   margin: var(--space-2) 0 var(--space-5);
 }
 
+/* Four chips (Best / Coins / Stars / Medals) — minmax(0,...) so long numbers
+   shrink the column instead of overflowing the marquee on a narrow phone. */
 .marquee-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-2);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .stat-chip {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--r-3);
-  padding: var(--space-3) var(--space-3);
+  padding: var(--space-2) 9px;
   backdrop-filter: blur(8px);
+  min-width: 0;
+}
+
+.stat-chip-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stat-chip-label {
@@ -152,6 +161,24 @@
 .stat-chip-icon-coins { color: var(--amber); }
 .stat-chip-icon-star { color: var(--amber); }
 .stat-chip-icon-trophy { color: var(--coral); }
+
+/* Four-up on a 375px phone leaves roughly 57px of content per chip. MEDALS is
+   the longest of the four labels, and at the base letter-spacing it squeezed
+   its own icon to zero width — so the marquee tightens the label slightly and
+   pins the icon against flex shrinking. */
+.marquee-stats .stat-chip {
+  padding: var(--space-2) 7px;
+}
+
+.marquee-stats .stat-chip-label {
+  gap: 4px;
+  font-size: 0.62rem;
+  letter-spacing: 0.05em;
+}
+
+.marquee-stats .stat-chip-label svg {
+  flex: none;
+}
 
 /* --- Continue CTA --- */
 .continue-cta {
@@ -1434,6 +1461,9 @@
 }
 
 .feedback-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-family: var(--font-display);
   font-weight: 800;
   font-size: var(--fs-base);
@@ -1446,9 +1476,58 @@
   animation: badge-bounce 550ms var(--ease-spring);
 }
 
+.feedback-combo-name {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.feedback-combo-mult {
+  font-size: 1.15em;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Escalating look: hotter gradient + a little bigger as the multiplier climbs. */
+.feedback-combo[data-mult='3'] { background: linear-gradient(135deg, #ff7a3d, var(--amber)); }
+.feedback-combo[data-mult='4'] {
+  background: linear-gradient(135deg, var(--coral), #ff3d6e);
+  transform-origin: center;
+  font-size: var(--fs-md);
+}
+.feedback-combo[data-mult='5'] {
+  background: linear-gradient(135deg, #ff2d55, var(--violet));
+  font-size: var(--fs-md);
+  box-shadow: var(--shadow-pop), 0 0 20px rgba(255, 45, 85, 0.5);
+  animation: badge-bounce 550ms var(--ease-spring), combo-shine 900ms ease-in-out infinite 550ms;
+}
+
 @keyframes badge-bounce {
   from { transform: scale(0.4) rotate(-6deg); opacity: 0; }
   to { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+@keyframes combo-shine {
+  0%, 100% { box-shadow: var(--shadow-pop), 0 0 16px rgba(255, 45, 85, 0.4); }
+  50% { box-shadow: var(--shadow-pop), 0 0 26px rgba(255, 45, 85, 0.7); }
+}
+
+/* ---- Combo screen pulse: a brief vignette flash at each milestone ---- */
+.game-shell[data-combo-pulse]::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  border-radius: inherit;
+  box-shadow: inset 0 0 90px rgba(247, 183, 51, 0.35);
+  animation: combo-vignette 500ms var(--ease-out);
+}
+
+@keyframes combo-vignette {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .feedback-explain {
@@ -1529,6 +1608,32 @@
   box-shadow: none;
   filter: none;
   opacity: 1;
+}
+
+/* ---- Lane glow micro-feedback: the tapped lane confirms the routing ---- */
+.lane-button.lane-flash-correct {
+  animation: lane-pop-correct 460ms var(--ease-out);
+}
+.lane-button.lane-flash-wrong {
+  animation: lane-shake-wrong 420ms var(--ease-out);
+}
+
+@keyframes lane-pop-correct {
+  0% { box-shadow: 0 0 0 0 rgba(58, 201, 167, 0.7); transform: translateY(-2px) scale(1.03); }
+  100% { box-shadow: 0 0 0 14px rgba(58, 201, 167, 0); transform: translateY(0) scale(1); }
+}
+
+@keyframes lane-shake-wrong {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lane-button.lane-flash-correct,
+  .lane-button.lane-flash-wrong { animation: none; }
+  .game-shell[data-combo-pulse]::after { animation: none; opacity: 0; }
+  .feedback-combo[data-mult='5'] { animation: badge-bounce 550ms var(--ease-spring); }
 }
 
 .lane-button:disabled::before {
@@ -2796,3 +2901,216 @@
   color: var(--violet-deep);
   border-color: rgba(138, 92, 246, 0.4);
 }
+
+/* ======================================================================
+   ONBOARDING TOUR
+   The dimmer covers the whole viewport; the spotlit element is lifted above
+   it, so the player reads about the real HUD while looking at the real HUD.
+   No ancestor of a `data-tour` target sets a z-index, so a positive z-index
+   here reliably wins against the static siblings around it.
+   ====================================================================== */
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+}
+
+.tour-dimmer {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 14, 32, 0.66);
+  backdrop-filter: blur(1.5px);
+  -webkit-backdrop-filter: blur(1.5px);
+  pointer-events: auto;
+}
+
+.tour-focus {
+  position: relative;
+  z-index: 56;
+  border-radius: var(--r-2);
+  outline: 3px solid var(--amber);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 8px rgba(247, 183, 51, 0.18);
+  animation: tour-ring 1.4s var(--ease-out) infinite;
+}
+
+@keyframes tour-ring {
+  0%, 100% { box-shadow: 0 0 0 8px rgba(247, 183, 51, 0.18); }
+  50% { box-shadow: 0 0 0 12px rgba(247, 183, 51, 0.07); }
+}
+
+.tour-card {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 57;
+  pointer-events: auto;
+  width: calc(100% - var(--space-8));
+  max-width: 400px;
+  background: var(--paper);
+  border-radius: var(--r-4);
+  box-shadow: var(--shadow-pop);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+}
+
+/* Card goes opposite the spotlight so it never covers the target. */
+.tour-card-bottom { bottom: max(var(--space-6), calc(env(safe-area-inset-bottom) + 16px)); }
+.tour-card-top { top: var(--space-6); }
+
+.tour-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: 6px;
+}
+
+.tour-card-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--amber-soft);
+  color: var(--amber-deep);
+  flex: none;
+}
+
+.tour-card-title {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-md);
+  letter-spacing: -0.02em;
+  color: var(--ink-900);
+  flex: 1;
+}
+
+.tour-card-count {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--ink-400);
+  flex: none;
+}
+
+.tour-card-body {
+  margin: 0 0 var(--space-4);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-600);
+}
+
+.tour-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.tour-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.tour-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-200);
+}
+
+.tour-dot-on {
+  background: var(--coral);
+  transform: scale(1.25);
+}
+
+.tour-skip { flex: none; }
+
+.tour-next {
+  flex: none;
+  padding: 9px 16px;
+  font-size: var(--fs-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-focus { animation: none; }
+  .tour-dot-on { transform: none; }
+}
+
+/* ======================================================================
+   VENUE MASTERY — medals with a visible ceiling
+   ====================================================================== */
+.marquee-rank {
+  margin: var(--space-3) 0 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.marquee-rank .numeral { color: var(--amber); font-weight: 800; }
+
+.stat-chip-icon-medal { color: var(--mint); }
+
+.menu-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.venue-card-mastery {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.venue-card-mastery-label {
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-400);
+  white-space: nowrap;
+}
+
+/* Unearned slots stay visible but quiet — the gap is the point. */
+.venue-card-medal-dot {
+  background: var(--ink-100);
+  color: var(--ink-300);
+}
+
+.venue-card-medal-dot-earned {
+  background: var(--amber-soft);
+  color: var(--amber-deep);
+}
+
+.result-medals-eyebrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.result-mastery-venue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-mastery-count {
+  flex: none;
+  letter-spacing: 0.1em;
+  color: var(--ink-400);
+}
+
+.result-mastery-count .numeral { color: var(--amber-deep); }
+
+.result-medal-locked {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--ink-200);
+  color: var(--ink-400);
+}
+
+.result-medal-locked svg { color: var(--ink-300); }

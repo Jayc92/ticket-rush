@@ -1,5 +1,4 @@
 import type { LevelDefinition } from '../game/types';
-import { ACTION_META } from '../data/actionMeta';
 import { getLevelMeta } from '../data/levelMeta';
 import { Icon } from './Icon';
 
@@ -8,10 +7,15 @@ interface TutorialOverlayProps {
   onStart: () => void;
 }
 
-/** Pre-level intro: venue card plus the newly unlocked lane, if any. */
+/**
+ * Pre-level intro. Lanes are never disabled in the campaign, so this no longer
+ * announces an "unlocked" lane — it reminds the player that all five lanes are
+ * live and previews tonight's featured routing focus.
+ */
 export function TutorialOverlay({ level, onStart }: TutorialOverlayProps): React.JSX.Element {
-  const intro = level.introducesAction ? ACTION_META[level.introducesAction] : null;
   const meta = getLevelMeta(level.id);
+  // The first meta chip names tonight's focus (e.g. "Help Desk night").
+  const focusChip = meta.chips[0];
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
@@ -28,20 +32,15 @@ export function TutorialOverlay({ level, onStart }: TutorialOverlayProps): React
         <h2 id="tutorial-title">{level.name}</h2>
         <p className="tutorial-tagline">{level.tagline}</p>
 
-        {intro && (
-          <div className="tutorial-new-lane">
-            <div
-              className={`tutorial-new-lane-icon tutorial-new-lane-icon-${level.introducesAction}`}
-              aria-hidden="true"
-            >
-              <Icon name={intro.icon} size={22} />
-            </div>
-            <div className="tutorial-new-lane-body">
-              <div className="tutorial-new-lane-eyebrow">New lane unlocked</div>
-              <div className="tutorial-new-lane-name">{intro.label}</div>
-            </div>
+        <div className="tutorial-new-lane">
+          <div className="tutorial-new-lane-icon tutorial-new-lane-icon-scan" aria-hidden="true">
+            <Icon name="ticket" size={22} />
           </div>
-        )}
+          <div className="tutorial-new-lane-body">
+            <div className="tutorial-new-lane-eyebrow">All five lanes live</div>
+            <div className="tutorial-new-lane-name">Tonight&apos;s focus · {focusChip}</div>
+          </div>
+        </div>
 
         <p className="tutorial-intro-text">{level.introText}</p>
 

@@ -63,6 +63,7 @@ export default function App(): React.JSX.Element {
   return (
     <MainMenu
       save={save}
+      onSaveChange={handleSaveChange}
       onPlayLevel={(levelId) => setActive({ kind: 'campaign', levelId })}
       onPlayTraining={() => setActive({ kind: 'training' })}
       onPlayEndless={() => setActive({ kind: 'endless' })}

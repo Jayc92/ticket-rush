@@ -11,6 +11,7 @@ import { HOTKEY_TO_ACTION, ACTION_ORDER } from '../data/actionMeta';
 import { tierFor, type PressureTier } from '../game/pressure';
 import { comboMultiplier, POINTS_FAST_BONUS } from '../game/scoring';
 import { waveFor, fansUntilNextWave } from '../game/endless';
+import * as sound from '../game/sound';
 import { Icon } from './Icon';
 import { HUD } from './HUD';
 import { FanCard } from './FanCard';
@@ -85,6 +86,12 @@ export function EndlessShell({
   const stateRef = useRef(state);
   stateRef.current = state;
   const lockedRef = useRef(false);
+
+  // Keep the audio layer in sync with the saved sound setting.
+  useEffect(() => {
+    sound.setSoundEnabled(save.settings.sound);
+  }, [save.settings.sound]);
+
   /** Current wave — source of truth for HUD/goal display. */
   const wave = useMemo(() => waveFor(state.fansProcessed), [state.fansProcessed]);
   const untilNextWave = fansUntilNextWave(state.fansProcessed);
@@ -102,6 +109,18 @@ export function EndlessShell({
     ) => {
       lockedRef.current = true;
       const merged: EndlessState = { ...base, ...partial };
+      // Audio cues, gated internally by the mute flag.
+      if (outcome === 'correct') {
+        sound.playCorrect(merged.combo);
+        if (opts.fastBonus) sound.playFast();
+        if (merged.combo > 0 && merged.combo % 5 === 0) {
+          sound.playComboMilestone(comboMultiplier(merged.combo));
+        }
+      } else if (outcome === 'wrong') {
+        sound.playWrong();
+      } else if (outcome === 'timeout') {
+        sound.playTimeout();
+      }
       setState(merged);
       setFeedback({
         outcome,

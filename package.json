@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "esbuild scripts/engine-smoke.ts --bundle --format=esm --outfile=node_modules/.cache/engine-smoke.mjs && node node_modules/.cache/engine-smoke.mjs",
+    "simulate": "esbuild scripts/simulate.ts --bundle --format=esm --outfile=node_modules/.cache/simulate.mjs && node node_modules/.cache/simulate.mjs",
+    "qa": "npm run typecheck && npm run smoke && npm run simulate"
   },
   "dependencies": {
     "react": "^19.1.0",

@@ -6,7 +6,16 @@
 /** The five lanes the player can route a fan to. */
 export type CorrectAction = 'scan' | 'vip' | 'helpdesk' | 'ada' | 'fraud';
 
-/** Broad category of the fan's ticket situation (used for theming and stats). */
+/**
+ * Broad category of the fan's ticket situation.
+ *
+ * A scenario carries up to TWO of these:
+ *   - `issueType`          — what the ticket ACTUALLY is. The engine resolves
+ *                            eligibility from this, and it always agrees with
+ *                            `correctAction`.
+ *   - `apparentIssueType`  — what the ticket LOOKS like at a glance. Optional,
+ *                            presentation-only, and never read by the engine.
+ */
 export type TicketIssueType =
   | 'valid'
   | 'transfer'
@@ -24,14 +33,62 @@ export type TicketIssueType =
 
 export type Urgency = 'chill' | 'normal' | 'stressed';
 
+/**
+ * How hard a scenario is to *read* — the primary campaign difficulty knob.
+ *
+ * Every tier still has exactly one defensible correct action; complexity is
+ * about how much attention the read costs, never about hidden information.
+ *
+ *  - `obvious`  — the ticket type states the answer ("Duplicate Scan —
+ *                 already scanned 4 minutes ago"). Safe for a first-timer.
+ *  - `standard` — one step of inference from clear facts ("locked out of her
+ *                 account; tickets are inside it" → Help Desk).
+ *  - `fakeout`  — the *presentation* points one way and the facts point
+ *                 another. Either the tone misleads (a panicking fan holding a
+ *                 perfectly valid barcode → Scan) or the ticket pill itself
+ *                 misleads via `apparentIssueType`. Tests attention; the
+ *                 decisive tell is always spelled out on the card.
+ *  - `complex`  — two facts must be combined, or it mirrors another scenario
+ *                 with one decisive difference (official resale re-issues a
+ *                 barcode → Scan; resale that never re-issued → Fraud).
+ *
+ * Only `fakeout` and `complex` may carry an `apparentIssueType`, so `obvious`
+ * and `standard` keep a truthful pill and early levels stay learnable.
+ */
+export type ScenarioComplexity = 'obvious' | 'standard' | 'fakeout' | 'complex';
+
+/** Difficulty order, easiest first. Used for gating and fallback. */
+export const COMPLEXITY_ORDER: ScenarioComplexity[] = [
+  'obvious',
+  'standard',
+  'fakeout',
+  'complex',
+];
+
 /** A single fan approaching the gate. */
 export interface FanScenario {
   id: string;
   /** Emoji avatar — keeps the art cute and dependency-free. */
   avatar: string;
   fanName: string;
+  /** Words printed on the fan card's pill. Describes the APPARENT situation. */
   ticketType: string;
+  /**
+   * What the ticket actually is. The engine reads this for level eligibility,
+   * and it always agrees with `correctAction`. Never rendered directly.
+   */
   issueType: TicketIssueType;
+  /**
+   * What the ticket APPEARS to be at a glance — presentation only. When set,
+   * the fan card's pill takes its colour treatment from this instead of
+   * `issueType`, so a rushing player who routes on pill colour alone is wrong.
+   *
+   * Setting this is a promise: `scenario` must still contain one decisive,
+   * objective clue that proves `correctAction`. Only ever set on `fakeout` and
+   * `complex` scenarios, and never in the direction that would make an
+   * accessibility need look like something else.
+   */
+  apparentIssueType?: TicketIssueType;
   /** Short scenario text shown on the fan card. */
   scenario: string;
   seatInfo: string;
@@ -40,8 +97,11 @@ export interface FanScenario {
   correctAction: CorrectAction;
   /** Friendly one-liner explaining the right call (shown after a mistake). */
   explanation: string;
-  /** Minimum level this scenario can appear in (gates mechanics). */
-  minLevel: number;
+  /**
+   * How hard this fan is to read. Levels gate which tiers can appear, so this
+   * — not a per-scenario level number — is what shapes campaign difficulty.
+   */
+  complexity: ScenarioComplexity;
 }
 
 export interface LevelDefinition {
@@ -62,8 +122,20 @@ export interface LevelDefinition {
   enabledActions: CorrectAction[];
   /** Issue types allowed in this level's scenario pool. */
   allowedIssues: TicketIssueType[];
-  /** Action newly introduced this level (drives the tutorial overlay). */
-  introducesAction?: CorrectAction;
+  /**
+   * Relative frequency of each lane in the fan queue. Difficulty is shaped
+   * here — e.g. a scan-heavy Level 1 vs. an even mix later — rather than by
+   * disabling lane buttons. A lane with weight 0 (or omitted) is simply
+   * rarer, not blocked. When absent, all eligible lanes are equally likely.
+   */
+  laneWeights?: Partial<Record<CorrectAction, number>>;
+  /**
+   * Relative frequency of each scenario COMPLEXITY tier at this level. A tier
+   * that is absent or 0 never appears, so Level 1 is all-`obvious` while the
+   * finale draws across every tier. This is the second difficulty knob after
+   * `laneWeights`, and it replaces the old per-scenario `minLevel` gate.
+   */
+  complexityWeights: Partial<Record<ScenarioComplexity, number>>;
   introText: string;
   /** Show a quiz after completing this level. */
   quizAfter?: boolean;
@@ -188,6 +260,18 @@ export interface EndlessRecord {
   bestCombo: number;
 }
 
+/**
+ * One-time onboarding tours. Stored so a tour auto-runs at most once, and so
+ * old saves (which have no `onboarding` key) can be migrated without replaying
+ * tours at an experienced player.
+ */
+export interface OnboardingState {
+  /** Home-screen tour has been seen (or skipped) at least once. */
+  homeTourDone: boolean;
+  /** In-game HUD tour has been seen (or skipped) at least once. */
+  hudTourDone: boolean;
+}
+
 /** Persistent progress, saved to localStorage. */
 export interface SaveData {
   highScore: number;
@@ -206,6 +290,8 @@ export interface SaveData {
   campaignComplete: boolean;
   /** Endless Shift personal record. */
   endless: EndlessRecord;
+  /** One-time tour flags. */
+  onboarding: OnboardingState;
   upgrades: UpgradeState;
   settings: {
     sound: boolean;

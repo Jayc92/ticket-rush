@@ -15,9 +15,38 @@ export const HAPPINESS_HIT_WRONG = 12;
 export const HAPPINESS_HIT_TIMEOUT = 16;
 export const HAPPINESS_GAIN_CORRECT = 3;
 
-/** Combo multiplier: x1 below 5 combo, x2 at 5+, x3 at 10+, capped at x4 (15+). */
+/** Highest multiplier a player can reach — the ceiling to chase. */
+export const MAX_COMBO_MULTIPLIER = 5;
+
+/**
+ * Combo multiplier: x1 below 5, x2 at 5+, x3 at 10+, x4 at 15+, x5 at 20+.
+ * The x5 tier (added this pass) gives sustained streaks a reason to keep going
+ * past the old x4 wall — a reward buff, not a difficulty change.
+ */
 export function comboMultiplier(combo: number): number {
-  return Math.min(4, 1 + Math.floor(combo / COMBO_STEP));
+  return Math.min(MAX_COMBO_MULTIPLIER, 1 + Math.floor(combo / COMBO_STEP));
+}
+
+/**
+ * Escalating callout for a combo milestone. Each 5-step milestone gets its
+ * own name so hitting 10 feels different from hitting 5 — the "one more
+ * combo" hook. Returns null when `combo` is not on a milestone boundary.
+ */
+export function comboMilestoneName(combo: number): string | null {
+  if (combo === 0 || combo % COMBO_STEP !== 0) return null;
+  switch (combo) {
+    case 5:
+      return 'Warmed Up';
+    case 10:
+      return 'On a Roll';
+    case 15:
+      return 'Locked In';
+    case 20:
+      return 'Gate Legend';
+    default:
+      // 25, 30, 40… — every milestone past the cap keeps the crowd roaring.
+      return 'Unstoppable';
+  }
 }
 
 /** Points for one correct routing, including upgrade bonuses for special lanes. */

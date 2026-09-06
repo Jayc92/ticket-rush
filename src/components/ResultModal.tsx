@@ -1,7 +1,7 @@
 import type { GameState, LevelDefinition, MedalId, StarResult } from '../game/types';
 import { accuracyOf } from '../game/scoring';
 import { TIER_THRESHOLDS } from '../game/pressure';
-import { MEDAL_META } from '../game/medals';
+import { MEDAL_META, MEDAL_ORDER, MEDALS_PER_LEVEL } from '../game/medals';
 import { Icon, type IconName } from './Icon';
 import { Meter } from './Meter';
 
@@ -14,6 +14,11 @@ interface ResultModalProps {
   medals?: MedalId[];
   /** Subset of `medals` that were earned for the first time this run. */
   newMedals?: MedalId[];
+  /**
+   * Every medal ever earned at this venue, including previous runs. Drives the
+   * "Mastery n/4" line so the player can see what is still uncollected here.
+   */
+  masteryMedals?: MedalId[];
   failed: boolean;
   isLastLevel: boolean;
   /** "Replay this level" */
@@ -39,6 +44,7 @@ export function ResultModal({
   coinsEarned,
   medals = [],
   newMedals = [],
+  masteryMedals = [],
   failed,
   isLastLevel,
   onRetry,
@@ -143,17 +149,37 @@ export function ResultModal({
             />
           </div>
 
-          {!failed && medals.length > 0 && (
-            <div className="result-medals" aria-label="Medals earned">
-              <div className="result-medals-eyebrow">Medals</div>
+          {/*
+            Venue Mastery. All four medal slots are always shown on a cleared
+            run — earned ones lit, the rest dimmed with their hint in the
+            tooltip. That is what makes the medals a goal rather than a
+            decoration: the player leaves knowing exactly what is left here, and
+            each one is worth a rank point.
+          */}
+          {!failed && (
+            <div className="result-medals" aria-label="Venue mastery">
+              <div className="result-medals-eyebrow">
+                <span className="result-mastery-venue">{level.venue}</span>
+                <span className="result-mastery-count">
+                  Mastery <span className="numeral">{masteryMedals.length}</span>/
+                  <span className="numeral">{MEDALS_PER_LEVEL}</span>
+                </span>
+              </div>
               <div className="result-medals-row">
-                {medals.map((id) => {
+                {MEDAL_ORDER.map((id) => {
                   const meta = MEDAL_META[id];
                   const isNew = newMedals.includes(id);
+                  const held = medals.includes(id) || masteryMedals.includes(id);
                   return (
                     <div
                       key={id}
-                      className={`result-medal ${isNew ? 'result-medal-new' : ''}`}
+                      className={[
+                        'result-medal',
+                        held ? '' : 'result-medal-locked',
+                        isNew ? 'result-medal-new' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
                       title={meta.hint}
                     >
                       <Icon name={MEDAL_ICON[id]} size={18} />

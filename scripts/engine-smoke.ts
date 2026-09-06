@@ -1,6 +1,24 @@
 /**
  * Headless smoke test for the pure game engine — no DOM needed.
- * Run with: npx tsx scripts/engine-smoke.ts
+ *
+ * Run it with the repo's own esbuild (a real dependency, so this works with no
+ * network and no extra install):
+ *
+ *   npx esbuild scripts/engine-smoke.ts --bundle --format=esm --outfile=/tmp/smoke.mjs \
+ *     && node /tmp/smoke.mjs
+ *
+ * `npx tsx scripts/engine-smoke.ts` also works when tsx happens to be available,
+ * but tsx is not a dependency of this project, so the esbuild form above is the
+ * reproducible one.
+ *
+ * Scope: this file smoke-tests the ENGINE (queue building, resolution, scoring,
+ * pressure, failure paths). Scenario fairness, the misleading-pill invariants and
+ * the difficulty curve live in `scripts/simulate.ts` — don't duplicate them here.
+ *
+ * Architecture note: difficulty is gated by scenario COMPLEXITY tiers
+ * (`level.complexityWeights`) plus lane frequency (`level.laneWeights`). There is
+ * no per-scenario `minLevel` field and no lane-unlock progression — every
+ * campaign level keeps all five lanes live.
  */
 import { LEVELS } from '../src/data/levels';
 import { FAN_SCENARIOS } from '../src/data/fanTypes';
@@ -15,7 +33,13 @@ import {
 } from '../src/game/gameEngine';
 import { starsForLevel } from '../src/game/scoring';
 import { DEFAULT_UPGRADES } from '../src/game/storage';
-import type { CorrectAction, GameState } from '../src/game/types';
+import {
+  COMPLEXITY_ORDER,
+  type CorrectAction,
+  type GameState,
+  type LevelDefinition,
+  type ScenarioComplexity,
+} from '../src/game/types';
 
 let failures = 0;
 function check(name: string, condition: boolean): void {
@@ -29,6 +53,13 @@ function check(name: string, condition: boolean): void {
 
 const upgrades = { ...DEFAULT_UPGRADES };
 
+const FIVE_LANES: CorrectAction[] = ['scan', 'vip', 'helpdesk', 'ada', 'fraud'];
+
+/** Complexity tiers a level may draw from — mirrors `buildFanQueue`. */
+function allowedTiersFor(level: LevelDefinition): ScenarioComplexity[] {
+  return COMPLEXITY_ORDER.filter((t) => (level.complexityWeights[t] ?? 0) > 0);
+}
+
 // --- Data integrity ---
 check('at least 25 unique fan scenarios', FAN_SCENARIOS.length >= 25);
 check(
@@ -41,16 +72,30 @@ check(
   'quiz correct indexes valid',
   QUIZ_FACTS.every((q) => q.choices[q.correctIndex] !== undefined),
 );
-// Every level's allowed issues must have at least one scenario available at that level.
+// Each level must have a real pool under the CURRENT gate: allowed issue types
+// intersected with the complexity tiers that level's `complexityWeights` open up.
 for (const level of LEVELS) {
+  const tiers = allowedTiersFor(level);
+  check(`level ${level.id} opens at least one complexity tier`, tiers.length > 0);
+
   const pool = FAN_SCENARIOS.filter(
-    (s) => level.allowedIssues.includes(s.issueType) && s.minLevel <= level.id,
+    (s) => level.allowedIssues.includes(s.issueType) && tiers.includes(s.complexity),
   );
   check(`level ${level.id} has a scenario pool (${pool.length})`, pool.length >= 4);
-  const laneNeeded = new Set(pool.map((s) => s.correctAction));
+
+  // Post-lane-unlock philosophy: all five lanes stay live in every campaign
+  // level, and the pool must be able to supply all five. (The old check that the
+  // pool "only needs enabled lanes" is vacuous now that no lane is ever disabled
+  // — and it passed even when the pool was empty, which is how this file's rot
+  // went unnoticed.)
   check(
-    `level ${level.id} pool only needs enabled lanes`,
-    [...laneNeeded].every((lane) => level.enabledActions.includes(lane)),
+    `level ${level.id} exposes all five lanes`,
+    FIVE_LANES.every((lane) => level.enabledActions.includes(lane)),
+  );
+  const lanesAvailable = new Set(pool.map((s) => s.correctAction));
+  check(
+    `level ${level.id} pool covers all five lanes (${lanesAvailable.size}/5)`,
+    FIVE_LANES.every((lane) => lanesAvailable.has(lane)),
   );
 }
 
@@ -58,6 +103,14 @@ for (const level of LEVELS) {
 for (const level of LEVELS) {
   const queue = buildFanQueue(level, FAN_SCENARIOS);
   check(`level ${level.id} queue length = ${level.fansToProcess}`, queue.length === level.fansToProcess);
+  // The complexity gate is what `minLevel` used to be: no fan may appear at a
+  // level whose `complexityWeights` do not open that fan's tier.
+  const tiers = allowedTiersFor(level);
+  const offTier = queue.filter((f) => !tiers.includes(f.complexity));
+  check(
+    `level ${level.id} queue respects its complexity tiers${offTier.length ? ` (leaked ${offTier.map((f) => `${f.id}:${f.complexity}`).join(', ')})` : ''}`,
+    offTier.length === 0,
+  );
   let state: GameState = createLevelState(level, upgrades, queue[0], 0);
   for (let i = 0; i < level.fansToProcess; i++) {
     const fan = state.currentFan;
@@ -74,7 +127,7 @@ for (const level of LEVELS) {
 
 // --- Failure path: repeated wrong answers max out pressure ---
 {
-  const level = LEVELS[2]; // Club Concert, pressurePerMiss 16
+  const level = LEVELS[2]; // Neon Basement Show, pressurePerMiss 16
   const queue = buildFanQueue(level, FAN_SCENARIOS);
   let state: GameState = createLevelState(level, upgrades, queue[0], 0);
   let safety = 50;

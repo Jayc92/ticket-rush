@@ -22,19 +22,25 @@ export interface Wave {
 export function waveFor(fansProcessed: number): Wave {
   const zero = Math.floor(fansProcessed / FANS_PER_WAVE);
   const number = zero + 1;
+  // Wave 1 opens at the campaign's Level-1 pace (7s) rather than a slower
+  // 9.5s. Endless is unlocked only after clearing the campaign, so a returning
+  // veteran should feel Endless *continue* the pace they just mastered — not
+  // drop below the tutorial. Still the gentlest wave; the ramp bites from W2.
   if (zero === 0) {
     return {
       number,
-      secondsPerFan: 9.5,
-      pressurePerMiss: 6,
-      passivePressurePerSec: 0.3,
+      secondsPerFan: 7,
+      pressurePerMiss: 7,
+      passivePressurePerSec: 0.4,
     };
   }
+  // Wave 2 starts near the campaign mid-game (6.5s) and tightens past the
+  // finale's 4.5s into genuinely hard territory, so Endless truly tests mastery.
   return {
     number,
-    secondsPerFan: Math.max(3, 8 - (zero - 1) * 0.4),
-    pressurePerMiss: Math.min(22, 10 + (zero - 1) * 0.9),
-    passivePressurePerSec: Math.min(2, 0.55 + (zero - 1) * 0.12),
+    secondsPerFan: Math.max(3, 6.5 - (zero - 1) * 0.4),
+    pressurePerMiss: Math.min(22, 11 + (zero - 1) * 0.9),
+    passivePressurePerSec: Math.min(2, 0.7 + (zero - 1) * 0.12),
   };
 }
 

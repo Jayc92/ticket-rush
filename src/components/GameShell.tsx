@@ -15,7 +15,14 @@ import {
   resolveTimeout,
   tick,
 } from '../game/gameEngine';
-import { coinsForLevel, QUIZ_REWARD_POINTS, starsForLevel } from '../game/scoring';
+import {
+  coinsForLevel,
+  comboMilestoneName,
+  comboMultiplier,
+  PERFECT_LEVEL_BONUS,
+  QUIZ_REWARD_POINTS,
+  starsForLevel,
+} from '../game/scoring';
 import { tierFor, type PressureTier } from '../game/pressure';
 import { computeMedals, updateLevelRecord } from '../game/medals';
 import type { MedalId } from '../game/types';
@@ -25,8 +32,11 @@ import {
   RUSH_WAVE_BONUS_COINS,
   RUSH_WAVE_BONUS_POINTS,
   RUSH_WAVE_LENGTH,
+  RUSH_WAVE_TIME_MULT,
   type RushWave,
 } from '../game/rushWave';
+import { scheduledWaveStarts } from '../game/pacing';
+import * as sound from '../game/sound';
 import { getLevel, LEVELS } from '../data/levels';
 import { FAN_SCENARIOS } from '../data/fanTypes';
 import { QUIZ_FACTS } from '../data/quizFacts';
@@ -41,6 +51,7 @@ import { QuizCard } from './QuizCard';
 import { VenueScene } from './VenueScene';
 import { RushBanner } from './RushBanner';
 import { UpgradePanel } from './UpgradePanel';
+import { Tour, type TourStep } from './Tour';
 import { Icon } from './Icon';
 import { effectiveSecondsPerFan } from '../game/difficulty';
 
@@ -57,13 +68,60 @@ const TICK_MS = 100;
 const FEEDBACK_MS = 650;
 const FEEDBACK_WRONG_MS = 1400;
 
-type FlowStep = 'intro' | 'playing' | 'result' | 'quiz' | 'upgrades';
+/**
+ * `tour` is the first-gameplay HUD walkthrough. It renders the live board with
+ * the first fan already dealt, but the game clock only runs on `playing`, so
+ * nobody loses Confidence while reading what Confidence is.
+ */
+type FlowStep = 'intro' | 'tour' | 'playing' | 'result' | 'quiz' | 'upgrades';
+
+/**
+ * The gameplay HUD tour. Points at the real meters, the real timer bar and the
+ * real lane buttons on a live board, and states the consequence of each — a
+ * player who reads this knows what the numbers cost them, not just their names.
+ */
+const HUD_TOUR: TourStep[] = [
+  {
+    title: 'Confidence',
+    body: 'Confidence drops when fans are misrouted or left waiting.',
+    icon: 'heart',
+    focus: '[data-tour="confidence"]',
+  },
+  {
+    title: 'Pressure',
+    body: 'Pressure rises with every mistake, and filling it overwhelms the gate.',
+    icon: 'warning',
+    focus: '[data-tour="pressure"]',
+  },
+  {
+    title: 'Decision timer',
+    body: 'This bar is how long the fan in front of you will wait.',
+    icon: 'clock',
+    focus: '[data-tour="timer"]',
+  },
+  {
+    title: 'Combo',
+    body: 'Consecutive correct routings build a combo that multiplies your score.',
+    icon: 'flame',
+    focus: '[data-tour="combo"]',
+  },
+  {
+    title: 'Five lanes',
+    body: 'Read the ticket, then send them to Scan, VIP, Help Desk, ADA Access, or Fraud Review.',
+    icon: 'crowd',
+    focus: '[data-tour="lanes"]',
+  },
+];
 
 interface FeedbackInfo {
   outcome: ActionOutcome;
   pointsDelta: number;
   fastBonus: boolean;
   comboMilestone: boolean;
+  /** Escalating callout label shown on a combo milestone, e.g. "On a Roll". */
+  comboName?: string | null;
+  /** Multiplier reached at this milestone (drives callout size). */
+  comboMult?: number;
   explanation?: string;
 }
 
@@ -91,12 +149,32 @@ export function GameShell({
   /** Medals earned this run (populated in finishLevel). */
   const [medalsEarned, setMedalsEarned] = useState<MedalId[]>([]);
   const [newlyEarned, setNewlyEarned] = useState<MedalId[]>([]);
+  /** Every medal ever earned at this venue — drives the Mastery n/4 line. */
+  const [masteryMedals, setMasteryMedals] = useState<MedalId[]>(
+    () => save.recordsByLevel[levelId]?.medals ?? [],
+  );
   const [waveBonus, setWaveBonus] = useState<{ points: number; coins: number } | null>(null);
 
   // Refs so the interval/timeout callbacks always see current values.
   const stateRef = useRef(state);
   stateRef.current = state;
   const lockedRef = useRef(false);
+  /**
+   * Scheduled wave indices that have already fired. Needed because a wave that
+   * is broken while `fansProcessed` is still on its start index would otherwise
+   * instantly re-arm.
+   */
+  const firedWavesRef = useRef<Set<number>>(new Set());
+
+  // Keep the audio layer in sync with the saved sound setting.
+  useEffect(() => {
+    sound.setSoundEnabled(save.settings.sound);
+  }, [save.settings.sound]);
+
+  /** Effective decision window for the current fan (shorter during a wave). */
+  const currentFanTimeMult = useRef(1);
+  /** Lane the player last tapped — drives the lane glow micro-feedback. */
+  const lastLaneRef = useRef<CorrectAction | null>(null);
 
   const quiz = useMemo(() => {
     if (!level.quizAfter) return null;
@@ -120,17 +198,38 @@ export function GameShell({
     setMedalsEarned([]);
     setNewlyEarned([]);
     setWaveBonus(null);
+    currentFanTimeMult.current = 1;
     lockedRef.current = false;
+    firedWavesRef.current.clear();
     setFlow('intro');
   }, [level, save.upgrades]);
+
+  /**
+   * Close the HUD tour and start the clock. The flag is persisted here so the
+   * tour never reappears, even if the player quits this level mid-run.
+   */
+  const finishHudTour = useCallback(() => {
+    setFlow('playing');
+    if (!save.onboarding.hudTourDone) {
+      onSaveChange({
+        ...save,
+        onboarding: { ...save.onboarding, hudTourDone: true },
+      });
+    }
+  }, [onSaveChange, save]);
 
   const finishLevel = useCallback(
     (finalState: GameState) => {
       const failed = finalState.phase === 'levelFailed';
+      if (!failed) sound.playLevelClear();
       let earned = 0;
       if (!failed) {
         const result = starsForLevel(finalState);
-        earned = coinsForLevel(finalState.score, result.accuracy) + (result.perfect ? 5 : 0);
+        // Reward flawless play: the perfect-level bonus now actually lands
+        // (it was defined but never applied), folding into score → coins,
+        // high score, and best-score. Makes "Perfect Entry" worth chasing.
+        const finalScore = finalState.score + (result.perfect ? PERFECT_LEVEL_BONUS : 0);
+        earned = coinsForLevel(finalScore, result.accuracy) + (result.perfect ? 5 : 0);
         setStarResult(result);
         setCoinsEarned(earned);
 
@@ -139,7 +238,7 @@ export function GameShell({
         const { record, newlyEarned: freshMedals } = updateLevelRecord(
           save.recordsByLevel[level.id],
           {
-            score: finalState.score,
+            score: finalScore,
             stars: result.stars,
             bestCombo: finalState.stats.bestCombo,
             pressure: finalState.pressure,
@@ -149,11 +248,12 @@ export function GameShell({
         );
         setMedalsEarned(medals);
         setNewlyEarned(freshMedals);
+        setMasteryMedals(record.medals);
 
         const isFinale = level.id >= LEVELS.length;
         const nextSave: SaveData = {
           ...save,
-          highScore: Math.max(save.highScore, finalState.score),
+          highScore: Math.max(save.highScore, finalScore),
           totalCoins: save.totalCoins + earned,
           unlockedLevel: Math.max(save.unlockedLevel, Math.min(level.id + 1, LEVELS.length)),
           starsByLevel: {
@@ -162,7 +262,7 @@ export function GameShell({
           },
           bestScoreByLevel: {
             ...save.bestScoreByLevel,
-            [level.id]: Math.max(save.bestScoreByLevel[level.id] ?? 0, finalState.score),
+            [level.id]: Math.max(save.bestScoreByLevel[level.id] ?? 0, finalScore),
           },
           recordsByLevel: {
             ...save.recordsByLevel,
@@ -171,6 +271,9 @@ export function GameShell({
           campaignComplete: save.campaignComplete || isFinale,
         };
         onSaveChange(nextSave);
+        // Reflect the perfect bonus in the on-screen score so the Entry Report
+        // total matches what was banked.
+        if (result.perfect) setState((prev) => ({ ...prev, score: finalScore }));
       } else {
         setStarResult(null);
         setCoinsEarned(0);
@@ -195,16 +298,37 @@ export function GameShell({
 
       // Tick the rush wave if one is active. Cleared → bonus points/coins.
       let resolvedState = resolved.state;
+      // Whether the *next* fan is still inside a wave (drives timer trim).
+      let nextWaveActive = false;
       if (wave) {
         const t = tickWave(wave, resolved.outcome);
         setWave(t.next);
+        nextWaveActive = t.next !== null;
         if (t.outcome === 'cleared') {
           resolvedState = { ...resolvedState, score: resolvedState.score + RUSH_WAVE_BONUS_POINTS };
           setWaveOutcome('cleared');
           setWaveBonus({ points: RUSH_WAVE_BONUS_POINTS, coins: RUSH_WAVE_BONUS_COINS });
+          sound.playRushCleared();
         } else if (t.outcome === 'broken') {
           setWaveOutcome('broken');
         }
+      }
+
+      // Escalating combo callout + audio (correct outcomes only).
+      const comboName = resolved.comboMilestone
+        ? comboMilestoneName(resolvedState.combo)
+        : null;
+      const comboMult = comboMultiplier(resolvedState.combo);
+
+      // Audio cues — each gated internally by the mute flag.
+      if (resolved.outcome === 'correct') {
+        sound.playCorrect(resolvedState.combo);
+        if (resolved.fastBonus) sound.playFast();
+        if (resolved.comboMilestone) sound.playComboMilestone(comboMult);
+      } else if (resolved.outcome === 'wrong') {
+        sound.playWrong();
+      } else if (resolved.outcome === 'timeout') {
+        sound.playTimeout();
       }
 
       setState(resolvedState);
@@ -213,13 +337,23 @@ export function GameShell({
         pointsDelta: resolved.pointsDelta ?? 0,
         fastBonus: resolved.fastBonus ?? false,
         comboMilestone: resolved.comboMilestone ?? false,
+        comboName,
+        comboMult,
         explanation: resolved.explanation,
       });
       const wait =
         resolved.outcome === 'correct' ? FEEDBACK_MS : FEEDBACK_WRONG_MS;
       window.setTimeout(() => {
         setFeedback(null);
-        const advanced = advanceFan(resolvedState, level, save.upgrades, queue);
+        let advanced = advanceFan(resolvedState, level, save.upgrades, queue);
+        // Rush Wave teeth: while the wave is still running, the next fan gets a
+        // shorter decision window (real pressure, not just a bonus on clear).
+        if (nextWaveActive && advanced.phase === 'playing') {
+          currentFanTimeMult.current = RUSH_WAVE_TIME_MULT;
+          advanced = { ...advanced, fanTimer: advanced.fanTimer * RUSH_WAVE_TIME_MULT };
+        } else {
+          currentFanTimeMult.current = 1;
+        }
         setState(advanced);
         lockedRef.current = false;
         if (advanced.phase === 'levelComplete' || advanced.phase === 'levelFailed') {
@@ -235,6 +369,7 @@ export function GameShell({
       if (flow !== 'playing' || lockedRef.current) return;
       if (!level.enabledActions.includes(action)) return;
       const resolved = resolveAction(stateRef.current, level, save.upgrades, action);
+      lastLaneRef.current = action;
       applyResolution(resolved);
     },
     [applyResolution, flow, level, save.upgrades],
@@ -323,7 +458,9 @@ export function GameShell({
     }
   }, [level.id, onExit, onNextLevel]);
 
-  const totalTime = effectiveSecondsPerFan(level, save.upgrades);
+  // Timer bar fills against the *effective* window so a wave-shortened fan
+  // still starts the bar full and drains faster.
+  const totalTime = effectiveSecondsPerFan(level, save.upgrades) * currentFanTimeMult.current;
   const timeFraction = Math.max(0, Math.min(1, state.fanTimer / totalTime));
 
   // Shared tier helper — every consumer (HUD, VenueScene, RushBanner, modal)
@@ -334,6 +471,22 @@ export function GameShell({
   const rawTier = tierFor(state.pressure);
   const displayTier: PressureTier =
     rawTier === 'failed' && flow === 'playing' ? 'critical' : rawTier;
+
+  // Part 6: scheduled pacing. Each level has a shape — warm-up, a mid-level
+  // surge, recovery, then a final push — expressed by arming the *existing*
+  // Rush Wave at fixed points in the queue. This runs alongside the
+  // pressure-triggered wave below, so a struggling player and a flawless player
+  // both feel rhythm changes.
+  const waveStarts = useMemo(() => scheduledWaveStarts(level), [level]);
+  useEffect(() => {
+    if (flow !== 'playing' || wave) return;
+    const due = waveStarts.find(
+      (start) => state.fansProcessed >= start && !firedWavesRef.current.has(start),
+    );
+    if (due === undefined) return;
+    firedWavesRef.current.add(due);
+    setWave({ fansLeft: RUSH_WAVE_LENGTH, mistakes: 0 });
+  }, [flow, state.fansProcessed, wave, waveStarts]);
 
   // Arm a Rush Wave when the player crosses upward into rush/critical.
   const prevTierRef = useRef<PressureTier>('calm');
@@ -370,8 +523,17 @@ export function GameShell({
     return () => window.clearTimeout(t);
   }, [waveOutcome]);
 
+  // Screen pulse on combo milestones — a brief data-attribute the CSS reacts
+  // to. Keyed by combo value so React re-triggers the animation each milestone.
+  const comboPulse =
+    feedback?.comboMilestone && feedback.outcome === 'correct' ? state.combo : 0;
+
   return (
-    <div className="game-shell" data-pressure={displayTier}>
+    <div
+      className="game-shell"
+      data-pressure={displayTier}
+      data-combo-pulse={comboPulse || undefined}
+    >
       <HUD state={state} level={level} onExit={onExit} tier={displayTier} />
 
       <main className="game-stage">
@@ -382,7 +544,7 @@ export function GameShell({
           <div className="rush-wave-chip" aria-live="polite">
             <Icon name="flame" size={12} />
             <span>
-              Rush · <span className="numeral">{wave.fansLeft}</span> to clear
+              Rush · faster gate · <span className="numeral">{wave.fansLeft}</span> to clear
             </span>
           </div>
         )}
@@ -422,9 +584,13 @@ export function GameShell({
                   </>
                 )}
                 {feedback.comboMilestone && (
-                  <div className="feedback-combo">
+                  <div
+                    className="feedback-combo"
+                    data-mult={feedback.comboMult ?? 1}
+                  >
                     <Icon name="flame" size={14} />
-                    Combo ×{Math.floor(state.combo / 5) + 1}
+                    <span className="feedback-combo-name">{feedback.comboName}</span>
+                    <span className="feedback-combo-mult">×{feedback.comboMult ?? 1}</span>
                   </div>
                 )}
                 {feedback.outcome === 'shielded' && (
@@ -459,18 +625,38 @@ export function GameShell({
         )}
       </main>
 
-      <nav className="lane-bar" aria-label="Routing lanes">
-        {ACTION_ORDER.map((action) => (
-          <LaneButton
-            key={action}
-            action={action}
-            enabled={flow === 'playing' && level.enabledActions.includes(action)}
-            onChoose={handleAction}
-          />
-        ))}
+      <nav className="lane-bar" aria-label="Routing lanes" data-tour="lanes">
+        {ACTION_ORDER.map((action) => {
+          // Glow the just-tapped lane green on a correct routing, red on a miss.
+          const isLast = feedback && lastLaneRef.current === action;
+          const flash =
+            isLast && feedback.outcome === 'correct'
+              ? 'correct'
+              : isLast && (feedback.outcome === 'wrong' || feedback.outcome === 'timeout')
+                ? 'wrong'
+                : null;
+          return (
+            <LaneButton
+              key={action}
+              action={action}
+              enabled={flow === 'playing' && level.enabledActions.includes(action)}
+              flash={flash}
+              onChoose={handleAction}
+            />
+          );
+        })}
       </nav>
 
-      {flow === 'intro' && <TutorialOverlay level={level} onStart={() => setFlow('playing')} />}
+      {flow === 'intro' && (
+        <TutorialOverlay
+          level={level}
+          onStart={() => setFlow(save.onboarding.hudTourDone ? 'playing' : 'tour')}
+        />
+      )}
+
+      {flow === 'tour' && (
+        <Tour steps={HUD_TOUR} label="Gameplay tour" onDone={finishHudTour} />
+      )}
 
       {flow === 'result' && (
         <ResultModal
@@ -480,6 +666,7 @@ export function GameShell({
           coinsEarned={coinsEarned}
           medals={medalsEarned}
           newMedals={newlyEarned}
+          masteryMedals={masteryMedals}
           failed={state.phase === 'levelFailed'}
           isLastLevel={level.id >= LEVELS.length}
           onRetry={restartLevel}

@@ -5,7 +5,7 @@ interface StatChipProps {
   value: string | number;
   icon: IconName;
   /** Tone color for the icon. */
-  tone?: 'coins' | 'trophy' | 'star';
+  tone?: 'coins' | 'trophy' | 'star' | 'medal';
 }
 
 /** Compact stat card used in the menu marquee. */

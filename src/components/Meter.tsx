@@ -15,6 +15,8 @@ interface MeterProps {
   /** Show the numeric value beside the label. Default true. */
   showValue?: boolean;
   ariaLabel?: string;
+  /** `data-tour` value so the onboarding tour can spotlight this meter. */
+  tourId?: string;
 }
 
 /**
@@ -31,6 +33,7 @@ export function Meter({
   light = false,
   showValue = true,
   ariaLabel,
+  tourId,
 }: MeterProps): React.JSX.Element {
   const pct = Math.max(0, Math.min(100, (value / max) * 100));
   const rounded = Math.round(value);
@@ -44,6 +47,7 @@ export function Meter({
       ]
         .filter(Boolean)
         .join(' ')}
+      data-tour={tourId}
     >
       <div className="meter-head">
         <span className="meter-label">

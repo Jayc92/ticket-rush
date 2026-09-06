@@ -75,6 +75,7 @@ export function HUD({
           <div
             className={`hud-combo ${comboHot ? 'hud-combo-hot' : ''}`}
             aria-label={`Combo ${state.combo}`}
+            data-tour="combo"
           >
             {comboHot && <Icon name="flame" size={11} />}
             <span className="numeral">{state.combo}</span> combo
@@ -98,6 +99,7 @@ export function HUD({
           value={state.happiness}
           tone="happiness"
           ariaLabel="Crowd confidence"
+          tourId="confidence"
         />
         <Meter
           label={TIER_METER_LABEL[tier]}
@@ -105,6 +107,7 @@ export function HUD({
           tone="pressure"
           warning={alarmed}
           ariaLabel="Line pressure"
+          tourId="pressure"
         />
       </div>
     </header>
